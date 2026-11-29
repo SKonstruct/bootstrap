@@ -105,6 +105,8 @@ public final class SkBootstrap {
         if (skCl == null) return;
 
         Thread.currentThread().setContextClassLoader(skCl);
+        ((SkClassLoader) skCl).preload();
+        startPlaceWatcher();
 
         try {
             Class<?> glfw = skCl.loadClass("org.lwjgl.glfw.GLFW");
@@ -392,10 +394,45 @@ public final class SkBootstrap {
             return null;
         }
 
-        return new URLClassLoader(urls.toArray(new URL[0]), parent);
+        return new SkClassLoader(urls.toArray(new URL[0]), parent);
     }
 
     private static native void registerGlfwNatives(Class<?> glfwClass);
+
+    /**
+     * Tells the host where the player is: 0 = not in a level, 1 = in a level, -1 = the hook could not be
+     * installed (the host then shows the combat buttons whenever the controls are on). Bridges to ART's
+     * {@code NativeBridge.onCombatState}. Safe no-op until native registration runs.
+     */
+    static native void nativeCombatState(int state);
+
+    /** {@link PlaceHook} runs inside the game's own loader, so it leaves its answer in a system property. */
+    private static void startPlaceWatcher() {
+        Thread t = new Thread(() -> {
+            String last = null;
+            while (true) {
+                String now = System.getProperty(PlaceHook.STATE_PROPERTY);
+                if (now != null && !now.equals(last)) {
+                    last = now;
+                    System.out.println("[SkBootstrap] place: " + now);
+                    try {
+                        nativeCombatState(PlaceHook.COMBAT.equals(now) ? 1 : PlaceHook.UNAVAILABLE.equals(now) ? -1 : 0);
+                    } catch (UnsatisfiedLinkError e) {
+                        // The host registers its natives a moment after the class appears (iOS), or not at all
+                        // (older builds): ask again next time round.
+                        last = null;
+                    }
+                }
+                try {
+                    Thread.sleep(250);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "sk-place-watcher");
+        t.setDaemon(true);
+        t.start();
+    }
 
     /**
      * Forwards a boot-phase status string to the Android boot overlay. Registered
