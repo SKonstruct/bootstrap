@@ -5,36 +5,23 @@ import org.lwjgl.PointerBuffer;
 import java.nio.IntBuffer;
 
 /**
- * Pure-Java shadow of LWJGL's GLFW entry class. Sits on the SK URLClassLoader
- * BEFORE the AngelAuraMC lwjgl-glfw.jar so it shadows the real class.
- *
- * On Android there is no native libglfw.so. The upstream class would
- * Library.loadNative("libpojavexec.so" / "libglfw.so") in its &lt;clinit&gt; and
- * throw UnsatisfiedLinkError. We shadow only this entry point — other GLFW
- * types (GLFWVidMode, GLFWErrorCallback, etc.) keep coming from upstream.
- *
- * The current implementation covers JUST what SK needs to get past prefs
- * initialisation. This stub will probably grow. Each new method is added on demand.
- *
- * Returning null/0 from queries like glfwGetVideoModes is intentional and
- * is what SK's getAvailableDisplayModes() handles gracefully (empty array).
+ * Pure-Java shadow of LWJGL's GLFW (no libglfw.so here; upstream's clinit would throw UnsatisfiedLinkError).
+ * Only this entry point is shadowed, and only what SK uses. Null/0 from queries such as glfwGetVideoModes is
+ * intentional: SK handles it.
  */
 public final class GLFW {
 
     private GLFW() {}
 
-    // --- GLFW init hints (constants used by SK's ensureGlfwInit) ---
     public static final int GLFW_JOYSTICK_HAT_BUTTONS = 0x50001;
     public static final int GLFW_COCOA_CHDIR_RESOURCES = 0x51001;
     public static final int GLFW_COCOA_MENUBAR = 0x51002;
     public static final int GLFW_X11_XCB_VULKAN_SURFACE = 0x52001;
     public static final int GLFW_PLATFORM = 0x50003;
 
-    // --- joystick / gamepad constants (referenced by our own methods) ---
     public static final int GLFW_JOYSTICK_1 = 0;
     public static final int GLFW_JOYSTICK_LAST = 15;
 
-    // --- minimum viable surface ---
     public static boolean glfwInit() {
         return true;
     }
@@ -43,12 +30,8 @@ public final class GLFW {
 
     public static void glfwInitHint(int hint, int value) { /* no-op */ }
 
-    // --- input event pump ---------------------------------------------------
-    // Android input crosses the classloader boundary as primitive ints through
-    // a native ring buffer (filled on the Android UI thread, drained here on
-    // SK's main loop thread). Each event is a 4-int record: [type, a, b, c].
-    // Draining here means the stored SK callbacks fire on the same thread that
-    // calls glfwPollEvents — matching desktop GLFW semantics exactly.
+    // Input arrives as 4-int records [type, a, b, c] in a native ring buffer (filled on the UI thread). Draining it
+    // in glfwPollEvents fires SK's callbacks on the polling thread, as desktop GLFW does.
     private static final int EV_CURSOR_POS   = 1; // a=x, b=y (framebuffer px, y-down)
     private static final int EV_MOUSE_BUTTON = 2; // a=button, b=action (1=press,0=release)
     private static final int EV_SCROLL       = 3; // a=delta (+/-1)
@@ -110,17 +93,16 @@ public final class GLFW {
     public static void glfwPostEmptyEvent() { /* no-op */ }
 
     public static long glfwGetPrimaryMonitor() {
-        // Non-zero handle so SK knows "we have a monitor", but we don't enum.
+        // Non-zero handle: SK needs a monitor, none is enumerated.
         return 1L;
     }
 
     public static PointerBuffer glfwGetMonitors() {
-        // Returning null is legal per LWJGL docs; SK handles it.
         return null;
     }
 
     public static long glfwGetWindowMonitor(long window) {
-        // 0 = windowed mode (not fullscreen). SK's isFullscreen returns false.
+        // 0 = windowed; SK's isFullscreen then returns false.
         return 0L;
     }
 
@@ -135,7 +117,7 @@ public final class GLFW {
         if (h != null && h.length > 0) h[0] = height;
     }
     public static void glfwGetMonitorPhysicalSize(long monitor, int[] mmW, int[] mmH) {
-        // 96 DPI assumption: 1280px @ 96dpi ~= 339mm.
+        // Assumes 96 DPI.
         if (mmW != null && mmW.length > 0) mmW[0] = width * 254 / 960;
         if (mmH != null && mmH.length > 0) mmH[0] = height * 254 / 960;
     }
@@ -151,39 +133,31 @@ public final class GLFW {
     public static void glfwSetMonitorUserPointer(long monitor, long pointer) { /* no-op */ }
 
     public static GLFWVidMode glfwGetVideoMode(long monitor) {
-        // SK falls back to native screen size if this is null.
         return null;
     }
 
     public static GLFWVidMode.Buffer glfwGetVideoModes(long monitor) {
-        // SK's getAvailableDisplayModes returns an empty array when this is null.
         return null;
     }
 
-    // --- window hints ---
     public static void glfwDefaultWindowHints() { /* no-op */ }
     public static void glfwWindowHint(int hint, int value) { /* no-op */ }
     public static void glfwWindowHint(int hint, boolean value) { /* no-op */ }
     public static void glfwWindowHintString(int hint, CharSequence value) { /* no-op */ }
     public static void glfwWindowHintString(int hint, java.nio.ByteBuffer value) { /* no-op */ }
 
-    // --- our single fake window. The handle is just a sentinel non-zero long. ---
     private static final long FAKE_WINDOW = 0xBEEF7AC0; // any non-zero sentinel
     private static volatile boolean shouldClose = false;
-    // Just above SK's minimum to be safe if the minimum increases in the future
+    // Just above SK's minimum.
     private static volatile int width = 1280;
     private static volatile int height = 720;
 
-    // --- live input state (read back by SK via glfwGet* during callbacks/poll) ---
     private static volatile double cursorX = 0, cursorY = 0;
     private static final boolean[] mouseButtons = new boolean[8];
     private static final java.util.Set<Integer> pressedKeys =
         java.util.concurrent.ConcurrentHashMap.newKeySet();
 
-    // Stored input callbacks. SK installs these via glfwSet*Callback; we invoke
-    // them from glfwPollEvents on the main thread. Kept as the *I functional
-    // interfaces (what SK passes); the concrete return types are unused (SK
-    // ignores the "previous callback" return value).
+    // Kept as the *I functional interfaces SK passes; SK ignores the "previous callback" return value.
     private static GLFWKeyCallbackI         keyCb;
     private static GLFWCharCallbackI        charCb;
     private static GLFWMouseButtonCallbackI mouseButtonCb;
@@ -194,8 +168,7 @@ public final class GLFW {
     private static GLFWWindowSizeCallbackI      windowSizeCb;
 
     public static long glfwCreateWindow(int w, int h, CharSequence title, long monitor, long share) {
-        // SK sends what it WANTS the window to be but like, we don't always 
-        // get what we want. In this case its what Android and EGL want.
+        // SK asks for a size; Android and EGL decide the real one.
         int[] dims = nativeGetSurfaceSize();
         if (dims != null && dims.length >= 2 && dims[0] > 0 && dims[1] > 0) {
             width = dims[0];
@@ -227,8 +200,7 @@ public final class GLFW {
     public static void glfwIconifyWindow(long window) { /* no-op */ }
     public static void glfwRestoreWindow(long window) { /* no-op */ }
     public static void glfwMaximizeWindow(long window) { /* no-op */ }
-    // Pretend to be a normal, focused, visible, non-minimised window
-    // SK discriminates against our calls otherwise and refuses to render
+    // Report a focused, visible, non-minimised window: SK refuses to render otherwise.
     public static int glfwGetWindowAttrib(long window, int attrib) {
         switch (attrib) {
             case 0x00020001: return 1; // GLFW_FOCUSED
@@ -288,7 +260,6 @@ public final class GLFW {
     private static native void nativeMakeContextCurrent(long window);
     private static native void nativeSwapBuffers(long window);
 
-    // --- callbacks: input ones are stored and driven from glfwPollEvents ---
     public static GLFWErrorCallback glfwSetErrorCallback(GLFWErrorCallbackI cb) { return null; }
     public static GLFWKeyCallback glfwSetKeyCallback(long window, GLFWKeyCallbackI cb) { keyCb = cb; return null; }
     public static GLFWCharCallback glfwSetCharCallback(long window, GLFWCharCallbackI cb) { charCb = cb; return null; }
@@ -308,7 +279,6 @@ public final class GLFW {
     public static GLFWDropCallback glfwSetDropCallback(long window, GLFWDropCallbackI cb) { return null; }
     public static GLFWMonitorCallback glfwSetMonitorCallback(GLFWMonitorCallbackI cb) { return null; }
 
-    // --- input state (live; mirrors what the event pump last saw) ---
     public static int glfwGetKey(long window, int key) {
         return pressedKeys.contains(key) ? 1 /* GLFW_PRESS */ : 0 /* GLFW_RELEASE */;
     }
@@ -328,11 +298,8 @@ public final class GLFW {
     }
     public static int glfwGetInputMode(long window, int mode) { return 0; }
 
-    // --- cursors ---------------------------------------------------------------
-    // The game draws its cursor as a window cursor: glfwCreateCursor takes its art (RGBA pixels and a hotspot) and
-    // glfwSetCursor selects it. There is no window system here, so the art is kept and the selected one is handed to
-    // the native side, which draws it where the game's cursor is (when the user has the cursor switched on).
-    // A standard (shape) cursor has no art and shows nothing.
+    // The game's cursor art comes via glfwCreateCursor; with no window system here the selected one goes to the
+    // native side to draw. A standard (shape) cursor has no art and shows nothing.
     private static final int GLFW_CURSOR = 0x33001;
     private static final int GLFW_CURSOR_HIDDEN = 0x34002;
     private static final int GLFW_CURSOR_DISABLED = 0x34003;
@@ -358,10 +325,9 @@ public final class GLFW {
     private static CursorImage publishedCursor;
     private static boolean cursorPublished;
 
-    /** (0, 0, null, 0, 0) means no cursor art: nothing to draw. */
+    /** (0, 0, null, 0, 0) means no art. */
     private static native void nativeSetCursor(int width, int height, byte[] rgba, int hotX, int hotY);
 
-    /** Tells the native side what the game's cursor looks like now; only when that changed. */
     private static synchronized void publishCursor() {
         CursorImage image = cursorHidden ? null : cursors.get(currentCursor);
         if (cursorPublished && image == publishedCursor) return;
@@ -371,7 +337,7 @@ public final class GLFW {
             if (image == null) nativeSetCursor(0, 0, null, 0, 0);
             else nativeSetCursor(image.width, image.height, image.rgba, image.hotX, image.hotY);
         } catch (UnsatisfiedLinkError e) {
-            // Native side without the cursor hook (an older library): the game just has no visible cursor.
+            // Older native library without the cursor hook: no visible cursor.
         }
     }
 
@@ -385,7 +351,6 @@ public final class GLFW {
                 cursors.put(handle, new CursorImage(w, h, rgba, xhot, yhot));
             }
         } catch (RuntimeException | LinkageError e) {
-            // An unreadable image only means this cursor is not drawn.
         }
         return handle;
     }
@@ -403,7 +368,6 @@ public final class GLFW {
     }
     public static boolean glfwRawMouseMotionSupported() { return false; }
 
-    // --- misc / time ---
     public static double glfwGetTime() { return System.nanoTime() / 1e9; }
     public static void glfwSetTime(double time) { /* no-op */ }
     public static long glfwGetTimerValue() { return System.nanoTime(); }
@@ -417,11 +381,7 @@ public final class GLFW {
     public static String glfwGetKeyName(int key, int scancode) { return null; }
     public static int glfwGetKeyScancode(int key) { return key; }
 
-    // --- joystick / gamepad ---
-    // We expose a single virtual controller on jid 0, backed by Android input
-    // state stashed natively. SK polls these every frame in DisplayRoot.
-    // Android already normalizes to the GLFW standard layout, so glfwGetGamepadState
-    // just copies the native mailbox into the LWJGL struct.
+    // One virtual controller on jid 0, backed by native Android input state already in the GLFW standard layout.
     private static final int GP_BUTTONS = 15;
     private static final int GP_AXES = 6;
     private static final byte[] gpButtons = new byte[GP_BUTTONS];
@@ -435,10 +395,7 @@ public final class GLFW {
     public static boolean glfwJoystickIsGamepad(int jid) {
         return jid == GLFW_JOYSTICK_1 && nativeGamepadPresent();
     }
-    // Raw-joystick reads: SK uses these to *validate* controller bindings
-    // (PseudoKeys.isValid), separate from the gamepad-state activation path.
-    // Back them with the same native state so axis/button bindings validate.
-    // Direct, native-order buffers refilled per call (called on the main thread).
+    // SK validates controller bindings (PseudoKeys.isValid) through these raw reads, so back them with the same state.
     private static java.nio.FloatBuffer joyAxesBuf;
     private static java.nio.ByteBuffer  joyButtonsBuf;
     public static java.nio.FloatBuffer glfwGetJoystickAxes(int jid) {

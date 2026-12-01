@@ -5,26 +5,13 @@ import co.frenchpress.CredentialPrompt;
 import java.lang.reflect.Method;
 
 /**
- * {@link CredentialPrompt} that shows the Steam sign-in QR code, and the optional username and
- * password forms, through a native bridge to the host UI ({@code GameActivity} on Android,
- * {@code GameViewController} on iOS).
+ * Shows the Steam sign-in QR code and the optional password forms through the host UI; nothing here blocks.
+ * Selected by -Dfrenchpress.credentialPrompt. Password natives are looked up one by one: a host without them
+ * just does not offer the form.
  *
- * <p>Selected via {@code -Dfrenchpress.credentialPrompt=...} from the host launcher. Nothing
- * here blocks: the host draws what it is handed, and reports a cancel, a switch to the form and
- * whatever the user typed, which frenchpress polls for.
- *
- * <p>The password natives are looked up one by one, and a host that never registered them (or a
- * jar older than its host) just does not offer the form: the QR code does not depend on them.
- *
- * <p><b>Classloader note.</b> This class and frenchpress are loaded by SK's
- * URLClassLoader (parent = the platform loader), but the native methods on
- * {@link SkBootstrap} were registered by the host launcher against the copy of
- * SkBootstrap on the JVM <i>system</i> classpath. Those are two distinct Class
- * objects, so we can't call {@code SkBootstrap.native*} directly — the
- * symbolic reference would resolve to our (unregistered) copy and throw
- * {@link UnsatisfiedLinkError}. Instead we reflect onto the system-loader copy,
- * whose natives are live. The exchanged values are {@link String}s and primitives,
- * defined by the boot loader, so they cross the loader boundary cleanly.
+ * <p>Loaded by SK's loader, but the host registered SkBootstrap's natives on the system-classpath copy, a
+ * distinct Class. A direct call would hit the unregistered copy (UnsatisfiedLinkError), so reflect onto the
+ * system-loader one; Strings and primitives cross the loader boundary cleanly.
  */
 public final class NativeBridgePrompt implements CredentialPrompt {
 
@@ -37,7 +24,7 @@ public final class NativeBridgePrompt implements CredentialPrompt {
   private final Method nativeTakeCredentials;     // () -> String "username\npassword" or null
   private final Method nativeTakeGuardCode;       // () -> String or null
 
-  /** Set once a password native fails, so the poll goes quiet and the QR code carries on. */
+  /** Set once a password native fails, so the poll goes quiet. */
   private volatile boolean passwordBroken;
 
   public NativeBridgePrompt () {
@@ -73,10 +60,7 @@ public final class NativeBridgePrompt implements CredentialPrompt {
     invoke(nativeHideSignIn);
   }
 
-  /**
-   * With no bridge, or one that fails, nobody can see the code or cancel it: report a cancel so
-   * the launch continues with a web account instead of waiting out the sign-in.
-   */
+  /** Nobody can see the code or cancel it: report a cancel so the launch continues with a web account. */
   @Override public boolean isSignInCancelled () {
     if (nativeSignInCancelled == null) return true;
     try {
@@ -87,7 +71,6 @@ public final class NativeBridgePrompt implements CredentialPrompt {
     }
   }
 
-  /** Without the natives nobody can ask for the form, so the QR code is all there is. */
   @Override public boolean isPasswordSignInRequested () {
     Object requested = pollPassword(nativePasswordRequested);
     return requested instanceof Boolean && (Boolean) requested;
@@ -115,7 +98,6 @@ public final class NativeBridgePrompt implements CredentialPrompt {
     return code instanceof String ? (String) code : null;
   }
 
-  /** Calls a password native; null when it is missing or has failed (reported once, quietly). */
   private Object pollPassword (Method m) {
     if (m == null || passwordBroken) return null;
     try {

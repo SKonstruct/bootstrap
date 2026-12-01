@@ -1,12 +1,7 @@
 package org.lwjgl.glfw;
 
-// Shadow of LWJGL's GLFWNativeCocoa. SK runs as the macOS build (getdown serves
-// macOS resources), so its display code queries the Cocoa window/monitor via this
-// class. There is no Cocoa window here; returning 0 makes SK's isFullscreen()
-// report windowed mode (matching GLFW.glfwGetWindowMonitor()==0) and avoids the
-// real class, whose Functions.<clinit> calls GLFW.getLibrary() (which we don't
-// provide) and would bind native Cocoa symbols that don't exist.
-// sk-bootstrap.jar is pinned first on the classpath, so this overrides the real one.
+// SK runs as the macOS build and queries the Cocoa window via this class. Returning 0 makes isFullscreen() report
+// windowed and avoids the real class, whose clinit needs GLFW.getLibrary() and Cocoa symbols that do not exist.
 public final class GLFWNativeCocoa {
     private GLFWNativeCocoa() {}
 

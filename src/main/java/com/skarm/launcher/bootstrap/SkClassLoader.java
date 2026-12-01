@@ -5,13 +5,7 @@ import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
 
-/**
- * SK's class loader. Besides loading the game it rewrites {@code ProjectXSceneConfig}, the one stable-named base
- * of every place config, so the app learns when a level is entered or left (see {@link PlaceHook}).
- *
- * <p>Fails open: if the class is missing or cannot be rewritten the game loads untouched and the state is
- * {@link PlaceHook#UNAVAILABLE}, which the app answers by showing the combat buttons whenever the controls are on.
- */
+/** Rewrites ProjectXSceneConfig (the one stable-named base of every place config); fails open to UNAVAILABLE. */
 final class SkClassLoader extends URLClassLoader {
 
     static final String SCENE_CONFIG = "com.threerings.projectx.data.ProjectXSceneConfig";
@@ -21,7 +15,7 @@ final class SkClassLoader extends URLClassLoader {
         super(urls, parent);
     }
 
-    /** Loads (and so rewrites) the scene config now, so the state is known before the first place is entered. */
+    /** Loads the scene config now so the state is known before the first place is entered. */
     void preload() {
         try {
             Class.forName(SCENE_CONFIG, false, this);

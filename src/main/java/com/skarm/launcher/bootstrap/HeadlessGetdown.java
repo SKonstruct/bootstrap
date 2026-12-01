@@ -9,12 +9,7 @@ import java.awt.image.BufferedImage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Headless subclass of getdown's Getdown launcher.
- *
- * Getdown tries to fork a child JVM which is... not what we want,
- * and this keeps things nice and consistent thread wise.
- */
+/** Getdown without the forked child JVM or Swing UI. */
 public final class HeadlessGetdown extends Getdown {
 
     private final CountDownLatch done = new CountDownLatch(1);
@@ -25,7 +20,7 @@ public final class HeadlessGetdown extends Getdown {
         super(envc);
     }
 
-    /** Last time getdown said anything (status text or percent), in System.nanoTime(). */
+    /** System.nanoTime() of the last status or percent. */
     private volatile long lastActivityNanos = System.nanoTime();
 
     public boolean awaitCompletion(long timeout, TimeUnit unit) throws InterruptedException {
@@ -33,12 +28,8 @@ public final class HeadlessGetdown extends Getdown {
     }
 
     /**
-     * Waits for getdown to finish, giving up only after it has been silent for {@code stallMillis}.
-     * A fixed wall-clock cap is wrong either way: too short for a first 440 MB download on a slow
-     * link, and no help at all when getdown wedges early. Getdown reports progress many times a
-     * second while it is working, so silence means it is not.
-     *
-     * @return true if getdown finished, false if it stalled
+     * Gives up after {@code stallMillis} of silence, not a fixed cap (too short for a slow first download, no help
+     * when getdown wedges early); getdown reports progress many times a second while working. False if stalled.
      */
     public boolean awaitCompletionUnlessStalled(long stallMillis) throws InterruptedException {
         while (!done.await(5, TimeUnit.SECONDS)) {
@@ -57,12 +48,8 @@ public final class HeadlessGetdown extends Getdown {
 
     @Override
     protected void launch() {
-        // getdown's real launch() releases the update lock before running the app
-        // (Getdown.java:776, the invokeDirect branch). We launch SK ourselves in
-        // SkBootstrap, but we MUST still release the lock here — otherwise our
-        // bootstrap getdown holds gettingdown.lock for the JVM's whole life, and
-        // SK's own in-game getdown (bundled in projectx, same JVM) can't lock and
-        // dies with MultipleGetdownRunning (OverlappingFileLockException).
+        // Release gettingdown.lock as the real launch() does (Getdown.java:776): held for the JVM's life, it makes
+        // the game's bundled getdown die with MultipleGetdownRunning.
         try {
             _app.releaseLock();
         } catch (Throwable t) {
@@ -77,7 +64,7 @@ public final class HeadlessGetdown extends Getdown {
     protected void exit(int code) {
         exitCode = code;
         done.countDown();
-        // Don't throw, caller needs to see getdown's exit code
+        // No throw: the caller reads getdown's exit code.
     }
 
     @Override
@@ -99,13 +86,7 @@ public final class HeadlessGetdown extends Getdown {
         System.out.println("[HeadlessGetdown] showDocument suppressed: " + url);
     }
 
-    /**
-     * Our own copy of getdown's message bundle. getdown's inherited _msgs is loaded
-     * lazily during its UI init, so early-phase keys (e.g. "m.detecting_proxy",
-     * fired during proxy detection before _msgs exists) would otherwise forward
-     * untranslated. Loading it ourselves removes that timing dependency — it's the
-     * same bundle, resolved by our classloader (getdown-pro.jar is on our classpath).
-     */
+    /** The inherited _msgs loads lazily during UI init, so early keys (m.detecting_proxy) would forward untranslated. */
     private static final java.util.ResourceBundle MSGS = loadMsgs();
 
     private static java.util.ResourceBundle loadMsgs() {
@@ -117,39 +98,25 @@ public final class HeadlessGetdown extends Getdown {
         }
     }
 
-    /** Last translated status text, so progress-only ticks (null message) keep context. */
+    /** Progress-only ticks (null message) reuse it. */
     private volatile String lastText;
 
-    /** Last text actually forwarded, to coalesce getdown's many same-value ticks. */
+    /** Coalesces getdown's many same-value ticks. */
     private volatile String lastForwarded;
 
-    /**
-     * getdown's async status entry point. In silent mode (-Dsilent=launch) the
-     * superclass DROPS these before they reach updateStatus, so we tap them here —
-     * above the gate — to feed the Android boot overlay regardless of silent. This
-     * path also carries percent, which updateStatus lacks. We don't call super: the
-     * Swing UI it would drive is stubbed out anyway.
-     */
+    /** Silent mode (-Dsilent=launch) drops these before updateStatus, so tap here; this path also carries percent. */
     @Override
     protected void setStatusAsync(String message, int percent, long remaining, boolean createUI) {
         forwardStatus(message, percent);
     }
 
-    /**
-     * getdown's StatusDisplay hook — direct status sink, used by a few paths that
-     * bypass setStatusAsync (e.g. proxy detection). No percent here.
-     */
+    /** Used by paths that bypass setStatusAsync (proxy detection); no percent. */
     @Override
     public void updateStatus(String message) {
         forwardStatus(message, -1);
     }
 
-    /**
-     * Translate a getdown message KEY ("m.validating", …) to human text via our own
-     * copy of the bundle, append percent if present, and forward to the Android boot
-     * overlay via native. A null/empty message reuses the last text (progress-only
-     * tick). Best-effort: never let overlay plumbing derail the actual update.
-     */
+    /** Best-effort: overlay plumbing must never derail the update. */
     private void forwardStatus(String message, int percent) {
         lastActivityNanos = System.nanoTime();
         String text;
@@ -166,13 +133,10 @@ public final class HeadlessGetdown extends Getdown {
         if (text == null) return; // nothing meaningful to show yet
         if (percent >= 0) text = text + "  " + percent + "%";
 
-        // Coalesce: getdown fires the same value many times per second (e.g. tens of
-        // thousands of "Validating 90%"). Forwarding only on change spares the
-        // cross-VM JNI round-trip and the overlay's redundant UI updates.
+        // Tens of thousands of identical "Validating 90%" ticks: forward only changes to spare the JNI round-trip.
         if (text.equals(lastForwarded)) return;
         lastForwarded = text;
 
-        // Visible in logcat (sk-stdout) so the full status sequence can be inspected.
         System.out.println("[HeadlessGetdown] status: key=" + message
             + " pct=" + percent + " -> " + text);
         try {
