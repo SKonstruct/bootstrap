@@ -15,6 +15,7 @@ public final class HeadlessGetdown extends Getdown {
     private final CountDownLatch done = new CountDownLatch(1);
     private volatile boolean launchRequested = false;
     private volatile Integer exitCode = null;
+    private volatile String failure = null;
 
     public HeadlessGetdown(EnvConfig envc) {
         super(envc);
@@ -46,16 +47,22 @@ public final class HeadlessGetdown extends Getdown {
 
     public Integer exitCode() { return exitCode; }
 
-    @Override
-    protected void launch() {
-        // Release gettingdown.lock as the real launch() does (Getdown.java:776): held for the JVM's life, it makes
-        // the game's bundled getdown die with MultipleGetdownRunning.
+    /** What getdown's own {@code fail} reported (a failed download, digest or write), readable; null if it did not fail. */
+    public String failure() { return failure; }
+
+    /** Releases gettingdown.lock as the real launch() does (Getdown.java:776); idempotent. Held for the JVM's life, it makes the game's bundled getdown die with MultipleGetdownRunning. */
+    public void releaseLock() {
         try {
             _app.releaseLock();
         } catch (Throwable t) {
             System.err.println("[HeadlessGetdown] releaseLock failed:");
             t.printStackTrace();
         }
+    }
+
+    @Override
+    protected void launch() {
+        releaseLock();
         launchRequested = true;
         done.countDown();
     }
@@ -63,8 +70,27 @@ public final class HeadlessGetdown extends Getdown {
     @Override
     protected void exit(int code) {
         exitCode = code;
+        releaseLock();
         done.countDown();
         // No throw: the caller reads getdown's exit code.
+    }
+
+    /** Getdown's fail(String) only marks it dead and shows the message; it never calls exit() or launch(), so wake the waiter here. */
+    @Override
+    protected void fail(String message) {
+        super.fail(message);
+        failure = readable(message);
+        releaseLock();
+        done.countDown();
+    }
+
+    private static String readable(String message) {
+        if (message == null || message.isEmpty()) return "unknown error";
+        try {
+            return (MSGS != null) ? MSGS.getString(message) : message;
+        } catch (java.util.MissingResourceException e) {
+            return message;
+        }
     }
 
     @Override

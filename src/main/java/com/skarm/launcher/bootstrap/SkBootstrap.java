@@ -58,6 +58,7 @@ public final class SkBootstrap {
             boolean ok = gd.awaitCompletionUnlessStalled(TimeUnit.MINUTES.toMillis(STALL_MINUTES));
             if (!ok) {
                 System.err.println("[SkBootstrap] getdown stalled");
+                gd.releaseLock();
                 fail("The game's updater stopped responding. Check your connection and try again.");
                 return;
             }
@@ -66,6 +67,11 @@ public final class SkBootstrap {
             return;
         }
 
+        if (gd.failure() != null) {
+            System.err.println("[SkBootstrap] getdown failed: " + gd.failure());
+            fail("The game's updater failed. Check your connection and free space, then try again.\n" + gd.failure());
+            return;
+        }
         if (gd.exitCode() != null) {
             System.out.println("[SkBootstrap] getdown exited with code " + gd.exitCode());
             fail("The game's updater stopped (code " + gd.exitCode() + "). Share the log if it persists.");
@@ -151,7 +157,8 @@ public final class SkBootstrap {
             String line = raw.trim();
             int eq = line.indexOf('=');
             if (line.startsWith("-D") && eq > 2) {
-                props.put(line.substring(2, eq).trim(), line.substring(eq + 1));
+                String key = line.substring(2, eq).trim();
+                if (!key.isEmpty()) props.put(key, line.substring(eq + 1)); // setProperty throws on "", losing every later line
             }
         }
         return props;

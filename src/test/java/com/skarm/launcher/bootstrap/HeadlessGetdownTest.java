@@ -96,4 +96,12 @@ public class HeadlessGetdownTest {
         forwardStatus.invoke(hgd, "status update", 50);
         assertEquals("status update  50%", lastForwardedField.get(hgd));
     }
+
+    @Test
+    public void getdownFailureWakesTheWaiterWithItsMessage() throws Exception {
+        hgd.fail("m.unable_to_repair");
+        org.junit.Assert.assertTrue(hgd.awaitCompletion(1, java.util.concurrent.TimeUnit.SECONDS));
+        org.junit.Assert.assertNotNull(hgd.failure());
+        org.junit.Assert.assertFalse(hgd.wasLaunchRequested());
+    }
 }

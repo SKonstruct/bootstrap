@@ -56,4 +56,10 @@ public class SkBootstrapTest {
         assertEquals("knight", props.get("username"));
         assertEquals("p=w", props.get("password"));
     }
+
+    @org.junit.Test
+    public void extraPropertiesSkipsABlankKey() {
+        java.util.Map<String, String> props = SkBootstrap.extraProperties(java.util.Arrays.asList("-D =x", "-Da=b"));
+        org.junit.Assert.assertEquals(java.util.Collections.singletonMap("a", "b"), props);
+    }
 }
