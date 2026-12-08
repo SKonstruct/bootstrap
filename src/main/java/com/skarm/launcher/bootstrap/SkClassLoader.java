@@ -5,10 +5,14 @@ import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
 
-/** Rewrites ProjectXSceneConfig (the one stable-named base of every place config); fails open to UNAVAILABLE. */
+/**
+ * Rewrites ProjectXSceneConfig (the one stable-named base of every place config); fails open to UNAVAILABLE. Also makes
+ * DiscordClient refuse to construct: its native SDK ships for desktop only, and the missing library otherwise ends the boot.
+ */
 final class SkClassLoader extends URLClassLoader {
 
     static final String SCENE_CONFIG = "com.threerings.projectx.data.ProjectXSceneConfig";
+    static final String DISCORD_CLIENT = "com.threerings.discord.DiscordClient";
     private static final String HOOK = PlaceHook.class.getName();
 
     SkClassLoader(URL[] urls, ClassLoader parent) {
@@ -27,10 +31,14 @@ final class SkClassLoader extends URLClassLoader {
 
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        if (!name.equals(SCENE_CONFIG) && !name.equals(HOOK)) return super.loadClass(name, resolve);
+        if (!name.equals(SCENE_CONFIG) && !name.equals(HOOK) && !name.equals(DISCORD_CLIENT)) {
+            return super.loadClass(name, resolve);
+        }
         synchronized (getClassLoadingLock(name)) {
             Class<?> c = findLoadedClass(name);
-            if (c == null) c = name.equals(HOOK) ? defineHook() : defineSceneConfig();
+            if (c == null) {
+                c = name.equals(HOOK) ? defineHook() : name.equals(DISCORD_CLIENT) ? defineDiscordClient() : defineSceneConfig();
+            }
             if (resolve) resolveClass(c);
             return c;
         }
@@ -40,6 +48,18 @@ final class SkClassLoader extends URLClassLoader {
         byte[] bytes = read(PlaceHook.class.getClassLoader(), HOOK);
         if (bytes == null) throw new ClassNotFoundException(HOOK);
         return defineClass(HOOK, bytes, 0, bytes.length);
+    }
+
+    private Class<?> defineDiscordClient() throws ClassNotFoundException {
+        byte[] original = read(this, DISCORD_CLIENT);
+        if (original == null) throw new ClassNotFoundException(DISCORD_CLIENT);
+        byte[] bytes = original;
+        try {
+            bytes = PlaceInstrumenter.failConstructors(original, this, "Discord is not available on this device");
+        } catch (Throwable t) {
+            System.err.println("[SkBootstrap] discord: could not rewrite " + DISCORD_CLIENT + ": " + t);
+        }
+        return defineClass(DISCORD_CLIENT, bytes, 0, bytes.length);
     }
 
     private Class<?> defineSceneConfig() throws ClassNotFoundException {
