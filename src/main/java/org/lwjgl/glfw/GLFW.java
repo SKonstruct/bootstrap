@@ -42,6 +42,169 @@ public final class GLFW {
     private static final int DRAIN_RECORDS = 256;
     private static final int[] drainBuf = new int[DRAIN_RECORDS * 4];
     private static native int nativeDrainInput(int[] out);
+    private static native void nativeAwtFrame(int width, int height, int[] argb);
+    private static native void nativeCanvasRect(int x, int y, int w, int h, int canvasW, int canvasH);
+
+    // Editor mode: cacio's Swing windows are copied to the activity's overlay, and touches also go to cacio.
+    private static volatile boolean awtOverlay;
+    private static java.lang.invoke.MethodHandle awtInput;
+
+    public static void startAwtOverlay() {
+        try {
+            Class<?> input = Class.forName("com.github.caciocavallosilano.cacio.ctc.CTCAndroidInput");
+            awtInput = java.lang.invoke.MethodHandles.publicLookup().findStatic(input, "receiveData",
+                    java.lang.invoke.MethodType.methodType(void.class, int.class, int.class, int.class, int.class, int.class));
+            Class<?> screen = Class.forName("com.github.caciocavallosilano.cacio.ctc.CTCScreen");
+            java.lang.invoke.MethodHandle rgb = java.lang.invoke.MethodHandles.publicLookup().findStatic(screen,
+                    "getCurrentScreenRGB", java.lang.invoke.MethodType.methodType(int[].class));
+            Class<?> factory = Class.forName("com.github.caciocavallosilano.cacio.peer.managed.FullScreenWindowFactory");
+            java.lang.invoke.MethodHandle dim = java.lang.invoke.MethodHandles.publicLookup().findStatic(factory,
+                    "getScreenDimension", java.lang.invoke.MethodType.methodType(java.awt.Dimension.class));
+            awtOverlay = true;
+            Thread t = new Thread(() -> {
+                int tick = 0;
+                int[] raw = null;
+                int[] last = null;
+                while (true) {
+                    try {
+                        Thread.sleep(16);
+                        glfwPollEvents();
+                        if (++tick % 3 != 0) continue;
+                        int[] px = (int[]) rgb.invoke();
+                        if (px == null) continue;
+                        if (raw != null && java.util.Arrays.equals(raw, px)) continue;
+                        raw = px.clone();
+                        java.awt.Dimension d = (java.awt.Dimension) dim.invoke();
+                        awtW = d.width;
+                        awtH = d.height;
+                        last = raw.clone();
+                        canvasSeen = false;
+                        canvasWindow = null;
+                        for (java.awt.Window w : java.awt.Window.getWindows()) clearGlCanvas(w, last, d.width, d.height);
+                        restoreWindowsAboveCanvas(raw, last, d.width, d.height);
+                        if (!canvasSeen) sendCanvasRect(0, 0, 0, 0, 0, 0);
+                        int top = Math.min(titleTop, d.height - 1);
+                        if ((long) d.width * d.height == last.length) {
+                            nativeAwtFrame(d.width, d.height - top, top == 0 ? last : java.util.Arrays.copyOfRange(last, top * d.width, last.length));
+                        }
+                    } catch (Throwable ignored) {
+                        // cacio's screen does not exist until the first window is shown
+                    }
+                }
+            }, "sk-awt-overlay");
+            t.setDaemon(true);
+            t.start();
+        } catch (Throwable e) {
+            System.err.println("[GLFW] awt overlay unavailable: " + e);
+        }
+    }
+
+    // The 3D view is the Android surface behind the overlay, so the canvas's rectangle must stay transparent.
+    private static void clearGlCanvas(java.awt.Component c, int[] px, int sw, int sh) {
+        if (c.getClass().getName().contains("GLCanvas") && c.isShowing()) {
+            java.awt.Point p = c.getLocationOnScreen();
+            int x0 = Math.max(0, p.x), y0 = Math.max(0, p.y);
+            int x1 = Math.min(sw, p.x + c.getWidth()), y1 = Math.min(sh, p.y + c.getHeight());
+            for (int y = y0; y < y1; y++) java.util.Arrays.fill(px, y * sw + x0, y * sw + Math.max(x0, x1), 0);
+            // The game's viewport is relative to the canvas; the surface is the whole window, so tell native where the canvas is.
+            canvasSeen = true;
+            canvasWindow = javax.swing.SwingUtilities.getWindowAncestor(c);
+            titleTop = canvasWindow == null ? 0 : canvasWindow.getInsets().top;
+            // Silverweave never creates a GLFW window, so the surface's size is only known once asked.
+            int[] dims = nativeGetSurfaceSize();
+            if (dims != null && dims.length >= 2 && dims[0] > 0 && dims[1] > 0) {
+                width = dims[0];
+                height = dims[1];
+            }
+            long fx = (long) width, fy = (long) height;
+            int top = titleTop, vh = sh - top;
+            sendCanvasRect((int) (p.x * fx / sw), (int) (fy - (long) (p.y - top + c.getHeight()) * fy / vh),
+                    (int) (c.getWidth() * fx / sw), (int) (c.getHeight() * fy / vh), c.getWidth(), c.getHeight());
+            return;
+        }
+        if (c instanceof java.awt.Container) {
+            for (java.awt.Component k : ((java.awt.Container) c).getComponents()) clearGlCanvas(k, px, sw, sh);
+        }
+    }
+
+    private static boolean canvasSeen;
+    private static java.awt.Window canvasWindow;
+    // The frame's empty title bar: cropped from the picture, and added back to the pointer's y.
+    private static volatile int titleTop;
+    private static volatile int awtW, awtH;
+
+    // The host's pointer is in the surface's pixels; cacio's screen may be a different size, with the title bar above what is shown.
+    private static int awtX(int x) {
+        return awtW > 0 && width > 0 ? (int) ((long) x * awtW / width) : x;
+    }
+
+    private static int awtY(int y) {
+        int shown = awtH - titleTop;
+        return (shown > 0 && height > 0 ? (int) ((long) y * shown / height) : y) + titleTop;
+    }
+    private static java.util.Set<java.awt.Window> painted = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    // Swing opens a menu that overlaps the heavyweight canvas as its own window: it must stay visible over the cleared rectangle,
+    // and it arrives unpainted into cacio's buffer until it is validated and repainted once each time it opens.
+    private static void restoreWindowsAboveCanvas(int[] raw, int[] out, int sw, int sh) {
+        if (canvasWindow == null) return;
+        java.util.Set<java.awt.Window> now = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+        for (java.awt.Window w : java.awt.Window.getWindows()) {
+            if (w == canvasWindow || !w.isShowing() || w.getOwner() == null) continue;
+            now.add(w);
+            if (!painted.contains(w)) java.awt.EventQueue.invokeLater(() -> { w.invalidate(); w.validate(); w.repaint(); });
+            java.awt.Point p = w.getLocationOnScreen();
+            int x0 = Math.max(0, p.x), x1 = Math.min(sw, p.x + w.getWidth());
+            int y0 = Math.max(0, p.y), y1 = Math.min(sh, p.y + w.getHeight());
+            for (int y = y0; y < y1; y++) if (x1 > x0) System.arraycopy(raw, y * sw + x0, out, y * sw + x0, x1 - x0);
+        }
+        painted = now;
+    }
+    private static long canvasKey;
+
+    private static void sendCanvasRect(int x, int y, int w, int h, int cw, int ch) {
+        long key = (((((x * 31L + y) * 31 + w) * 31 + h) * 31 + cw) * 31 + ch);
+        if (key == canvasKey) return;
+        canvasKey = key;
+        nativeCanvasRect(x, y, w, h, cw, ch);
+    }
+
+    private static boolean awtInputFailed;
+
+    private static void toAwt(int type, int a, int b, int c) {
+        try {
+            awtInput.invokeExact(type, a, b, c, 0);
+        } catch (Throwable e) {
+            if (!awtInputFailed) {
+                awtInputFailed = true;
+                System.err.println("[GLFW] awt input: " + e);
+            }
+        }
+    }
+
+    // Printable keys reach AWT as characters; these are the ones that do not.
+    private static int awtKey(int glfw) {
+        switch (glfw) {
+            case 259: return 8;    // backspace
+            case 261: return 127;  // delete
+            case 258: return 9;    // tab
+            case 257: case 335: return 10; // enter, keypad enter
+            case 256: return 27;   // escape
+            case 262: return 39;   // right
+            case 263: return 37;   // left
+            case 264: return 40;   // down
+            case 265: return 38;   // up
+            case 268: return 36;   // home
+            case 269: return 35;   // end
+            case 266: return 33;   // page up
+            case 267: return 34;   // page down
+            default: return 0;
+        }
+    }
+
+    private static int awtButton(int glfw) {
+        return glfw == 0 ? 16 : glfw == 1 ? 4 : 8;
+    }
 
     public static void glfwPollEvents() {
         int n;
@@ -57,20 +220,28 @@ public final class GLFW {
                     case EV_CURSOR_POS:
                         cursorX = a;
                         cursorY = b;
+                        if (awtOverlay) toAwt(1003, awtX(a), awtY(b), 0);
                         if (cursorPosCb != null) cursorPosCb.invoke(FAKE_WINDOW, cursorX, cursorY);
                         break;
                     case EV_MOUSE_BUTTON:
                         mouseButtons[a & 0x7] = (b != 0);
+                        if (awtOverlay) toAwt(1006, awtButton(a), b, 0);
                         if (mouseButtonCb != null) mouseButtonCb.invoke(FAKE_WINDOW, a, b, 0);
                         break;
                     case EV_SCROLL:
+                        if (awtOverlay) for (int k = Math.abs(a); k > 0; k--) toAwt(1007, a > 0 ? -1 : 1, 0, 0);
                         if (scrollCb != null) scrollCb.invoke(FAKE_WINDOW, 0.0, a);
                         break;
                     case EV_KEY:
                         if (b != 0) pressedKeys.add(a); else pressedKeys.remove(a);
+                        if (awtOverlay && b != 2) {
+                            int vk = awtKey(a);
+                            if (vk != 0) toAwt(1005, 0, vk, b);
+                        }
                         if (keyCb != null) keyCb.invoke(FAKE_WINDOW, a, a /*scancode*/, b, c);
                         break;
                     case EV_CHAR:
+                        if (awtOverlay) toAwt(1000, a, 0, 0);
                         if (charCb != null) charCb.invoke(FAKE_WINDOW, a);
                         break;
                     case EV_FRAMEBUFFER_SIZE:

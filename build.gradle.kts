@@ -12,6 +12,9 @@ java {
     targetCompatibility = JavaVersion.VERSION_25
 }
 
+// Compile-time copies of two lwjgl3-awt types (the game's own jar provides them at run time); never in sk-bootstrap.jar.
+val awtStubs: SourceSet by sourceSets.creating
+
 dependencies {
     // compileOnly: the JVM that runs our bootstrap will have getdown-pro.jar
     // on its classpath (we ship it as an asset and add it explicitly). Compile
@@ -30,7 +33,7 @@ dependencies {
 
     // Compile-only against the AngelAuraMC Android LWJGL jars so we can write
     // GLFW shadows that satisfy SK's expectations.
-    val lwjglZip = file("$rootDir/app/src/main/assets/lwjgl/lwjgl-3.4.1-android-modules.zip")
+    val lwjglZip = file("$rootDir/app/src/main/assets/lwjgl/lwjgl-3.4.3-android-modules.zip")
     if (!lwjglZip.exists()) {
         // Fail loudly: a silent skip here lets GLFW.java compile errors blame
         // the source instead of the missing classpath.
@@ -53,6 +56,7 @@ dependencies {
         }
     }
     compileOnly(fileTree(extracted) { include("lwjgl.jar", "lwjgl-glfw.jar") })
+    compileOnly(awtStubs.output)
 }
 
 tasks.named<Jar>("jar") {

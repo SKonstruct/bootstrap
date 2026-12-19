@@ -24,6 +24,14 @@ public final class SkBootstrap {
 
     private static final String SK_MAIN_CLASS = "com.threerings.projectx.client.ProjectXApp";
 
+    /** One of the editors pack's tools instead of the game; the host sets both (SKradle's editors, run on the game's classes). */
+    private static final String EDITOR_CLASS = emptyToNull(System.getenv("SK_EDITOR_CLASS"));
+    private static final String EDITOR_JAR = emptyToNull(System.getenv("SK_EDITOR_JAR"));
+
+    private static String emptyToNull(String s) {
+        return s == null || s.isEmpty() ? null : s;
+    }
+
     /** args[0] = appdir; the rest are forwarded to the game's main. */
     public static void main(String[] args) {
         if (args.length < 1) {
@@ -37,7 +45,7 @@ public final class SkBootstrap {
         System.out.println("[SkBootstrap] appdir = " + appDir);
         System.out.println("[SkBootstrap] sk args = " + java.util.Arrays.toString(skArgs));
 
-        signInToSteam();
+        if (EDITOR_CLASS == null) signInToSteam();
 
         EnvConfig envc = newEnvConfig(appDir);
         HeadlessGetdown gd = new HeadlessGetdown(envc);
@@ -105,19 +113,54 @@ public final class SkBootstrap {
         applyExtraProperties(appDir);
         // Login via env, never argv (crash reports print it); sent only if the game targets its server,
         // since a game update can restore the stock config after the launcher edited it.
-        skArgs = withSavedLogin(skArgs, System.getenv("SK_WEB_USER"), System.getenv("SK_WEB_PASS"),
-            System.getenv("SK_LOGIN_HOST"), configuredHost(skCl));
+        if (EDITOR_CLASS == null) {
+            skArgs = withSavedLogin(skArgs, System.getenv("SK_WEB_USER"), System.getenv("SK_WEB_PASS"),
+                System.getenv("SK_LOGIN_HOST"), configuredHost(skCl));
+        }
+        if (EDITOR_CLASS != null) {
+            try {
+                skCl.loadClass("org.lwjgl.glfw.GLFW").getMethod("startAwtOverlay").invoke(null);
+            } catch (Throwable e) {
+                System.err.println("[SkBootstrap] awt overlay: " + e);
+            }
+        }
+        if (EDITOR_CLASS != null) {
+            System.setProperty("flatlaf.useWindowDecorations", "false"); // an empty title bar costs a strip of a small screen
+            readAsLinux("com.formdev.flatlaf.util.SystemInfo", skCl);
+        }
+        final String mainName = EDITOR_CLASS != null ? EDITOR_CLASS : SK_MAIN_CLASS;
 
         try {
-            System.out.println("[SkBootstrap] invoking " + SK_MAIN_CLASS + ".main(" + skArgs.length + " args)");
-            Class<?> skMain = Class.forName(SK_MAIN_CLASS, true, skCl);
-            Method main = skMain.getMethod("main", String[].class);
-            main.invoke(null, (Object) skArgs);
-            System.out.println("[SkBootstrap] " + SK_MAIN_CLASS + ".main returned");
+            System.out.println("[SkBootstrap] invoking " + mainName + ".main(" + skArgs.length + " args)");
+            Class<?> skMain = Class.forName(mainName, true, skCl);
+            Method main;
+            try {
+                main = skMain.getMethod("main", String[].class);
+                main.invoke(null, (Object) skArgs);
+            } catch (NoSuchMethodException noArgs) { // Java 25 launch protocol, as Silverweave's
+                Method simple = skMain.getDeclaredMethod("main");
+                simple.setAccessible(true);
+                simple.invoke(null);
+            }
+            System.out.println("[SkBootstrap] " + mainName + ".main returned");
         } catch (Throwable t) {
             System.err.println("[SkBootstrap] SK launch threw:");
             t.printStackTrace();
             fail("The game stopped while starting. Share the log if it keeps happening.", t);
+        }
+    }
+
+    /** FlatLaf reads os.name once and on "Mac OS X" starts the Aqua look and feel, which the iOS JRE lacks. */
+    private static void readAsLinux(String className, ClassLoader cl) {
+        String real = System.getProperty("os.name");
+        if (real == null || !real.startsWith("Mac")) return;
+        System.setProperty("os.name", "Linux");
+        try {
+            Class.forName(className, true, cl);
+        } catch (Throwable e) {
+            System.err.println("[SkBootstrap] " + className + ": " + e);
+        } finally {
+            System.setProperty("os.name", real);
         }
     }
 
@@ -310,6 +353,13 @@ public final class SkBootstrap {
                 } else {
                     System.err.println("[SkBootstrap] -Dfrenchpress.jar set but missing: " + fp);
                 }
+            }
+
+            // The pack's own classes win (spiralview's hooks need its Clyde); the host strips its desktop LWJGL.
+            if (EDITOR_CLASS != null && EDITOR_JAR != null) {
+                File pack = new File(EDITOR_JAR);
+                if (pack.isFile()) urls.add(pack.toURI().toURL());
+                else System.err.println("[SkBootstrap] editors pack missing: " + pack);
             }
 
             for (File jar : skJars) {
