@@ -12,12 +12,14 @@ import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /** Entry point called from native code once the JVM is up: runs Getdown headless, then the game in-process. */
 public final class SkBootstrap {
@@ -65,9 +67,10 @@ public final class SkBootstrap {
                 + STALL_MINUTES + " min)…");
             boolean ok = gd.awaitCompletionUnlessStalled(TimeUnit.MINUTES.toMillis(STALL_MINUTES));
             if (!ok) {
-                System.err.println("[SkBootstrap] getdown stalled");
+                String stuck = stuckAt();
+                System.err.println("[SkBootstrap] getdown stalled" + stuck);
                 gd.releaseLock();
-                fail("The game's updater stopped responding. Check your connection and try again.");
+                fail("The game's updater stopped responding. Check your connection and try again." + stuck);
                 return;
             }
         } catch (InterruptedException e) {
@@ -223,6 +226,19 @@ public final class SkBootstrap {
     }
 
     private static final int STALL_MINUTES = 2;
+
+    /** "\n" and where getdown's thread is, for the report; empty when no thread is in getdown. */
+    private static String stuckAt() {
+        for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
+            if (e.getKey() == Thread.currentThread()) continue;
+            StackTraceElement[] stack = e.getValue();
+            if (Arrays.stream(stack).noneMatch(f -> f.getClassName().startsWith("com.threerings.getdown"))) continue;
+            return "\n" + stack[0] + " <- " + Arrays.stream(stack)
+                .filter(f -> f.getClassName().startsWith("com.threerings."))
+                .limit(3).map(StackTraceElement::toString).collect(Collectors.joining(" <- "));
+        }
+        return "";
+    }
 
     /** Hosts without nativeBootFailed (older builds, iOS) fall back to the overlay text. */
     private static void fail(String message) {
