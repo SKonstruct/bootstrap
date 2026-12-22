@@ -533,6 +533,11 @@ public final class GLFW {
             publishCursor();
         }
     }
+    // In-game copy and paste only: the host clipboard is not bridged, and the game calls these without a guard.
+    private static volatile String clipboard = "";
+    public static void glfwSetClipboardString(long window, CharSequence string) { clipboard = string.toString(); }
+    public static String glfwGetClipboardString(long window) { return clipboard; }
+
     public static void glfwSetCursor(long window, long cursor) {
         currentCursor = cursor;
         publishCursor();
