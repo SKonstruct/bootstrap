@@ -12,11 +12,14 @@ import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDescs;
 import java.lang.constant.MethodTypeDesc;
 
-/** Bytecode rewrites of game classes: the place hook, and constructors that refuse to run. */
+/** Bytecode rewrites of game classes: the place hook, the Strafe key, and constructors that refuse to run. */
 final class PlaceInstrumenter {
 
     private static final ClassDesc HOOK = ClassDesc.of(PlaceHook.class.getName());
     private static final MethodTypeDesc HOOK_TYPE = MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_Object);
+
+    private static final ClassDesc KEYS = ConstantDescs.CD_int.arrayType();
+    private static final MethodTypeDesc KEYS_TYPE = MethodTypeDesc.of(KEYS, KEYS, ConstantDescs.CD_Object);
 
     private PlaceInstrumenter() {}
 
@@ -31,6 +34,21 @@ final class PlaceInstrumenter {
         };
         return cf.transformClass(cf.parse(classBytes), ClassTransform.transformingMethodBodies(
             method -> method.methodName().equalsString("<init>"), inject));
+    }
+
+    /** What {@code int[] getMapping(command)} returns goes through {@link PlaceHook#keys} first. */
+    static byte[] bindStrafe(byte[] classBytes, ClassLoader supers) {
+        ClassFile cf = ClassFile.of(ClassFile.ClassHierarchyResolverOption.of(
+            ClassHierarchyResolver.ofResourceParsing(supers).orElse(ClassHierarchyResolver.defaultResolver())));
+        CodeTransform inject = (builder, element) -> {
+            if (element instanceof ReturnInstruction) {
+                builder.aload(1).invokestatic(HOOK, "keys", KEYS_TYPE);
+            }
+            builder.with(element);
+        };
+        return cf.transformClass(cf.parse(classBytes), ClassTransform.transformingMethodBodies(
+            method -> method.methodName().equalsString("getMapping") && method.methodTypeSymbol().returnType().equals(KEYS)
+                && method.methodTypeSymbol().parameterCount() == 1, inject));
     }
 
     /** Every constructor throws a plain RuntimeException, an Exception the game catches (a failed class init is an Error it does not). */

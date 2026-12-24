@@ -7,12 +7,14 @@ import java.net.URLClassLoader;
 
 /**
  * Rewrites ProjectXSceneConfig (the one stable-named base of every place config); fails open to UNAVAILABLE. Also makes
- * DiscordClient refuse to construct: its native SDK ships for desktop only, and the missing library otherwise ends the boot.
+ * DiscordClient refuse to construct: its native SDK ships for desktop only, and the missing library otherwise ends the
+ * boot. And gives Strafe a key in the control scheme that has none ({@link PlaceHook#keys}).
  */
 final class SkClassLoader extends URLClassLoader {
 
     static final String SCENE_CONFIG = "com.threerings.projectx.data.ProjectXSceneConfig";
     static final String DISCORD_CLIENT = "com.threerings.discord.DiscordClient";
+    static final String CONTROL_SCHEME = "com.threerings.projectx.client.Command$ControlScheme";
     private static final String HOOK = PlaceHook.class.getName();
 
     SkClassLoader(URL[] urls, ClassLoader parent) {
@@ -31,13 +33,19 @@ final class SkClassLoader extends URLClassLoader {
 
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        if (!name.equals(SCENE_CONFIG) && !name.equals(HOOK) && !name.equals(DISCORD_CLIENT)) {
+        if (!name.equals(SCENE_CONFIG) && !name.equals(HOOK) && !name.equals(DISCORD_CLIENT)
+            && !name.equals(CONTROL_SCHEME)) {
             return super.loadClass(name, resolve);
         }
         synchronized (getClassLoadingLock(name)) {
             Class<?> c = findLoadedClass(name);
             if (c == null) {
-                c = name.equals(HOOK) ? defineHook() : name.equals(DISCORD_CLIENT) ? defineDiscordClient() : defineSceneConfig();
+                c = switch (name) {
+                    case DISCORD_CLIENT -> defineDiscordClient();
+                    case CONTROL_SCHEME -> defineControlScheme();
+                    case SCENE_CONFIG -> defineSceneConfig();
+                    default -> defineHook();
+                };
             }
             if (resolve) resolveClass(c);
             return c;
@@ -60,6 +68,18 @@ final class SkClassLoader extends URLClassLoader {
             System.err.println("[SkBootstrap] discord: could not rewrite " + DISCORD_CLIENT + ": " + t);
         }
         return defineClass(DISCORD_CLIENT, bytes, 0, bytes.length);
+    }
+
+    private Class<?> defineControlScheme() throws ClassNotFoundException {
+        byte[] original = read(this, CONTROL_SCHEME);
+        if (original == null) throw new ClassNotFoundException(CONTROL_SCHEME);
+        byte[] bytes = original;
+        try {
+            bytes = PlaceInstrumenter.bindStrafe(original, this);
+        } catch (Throwable t) {
+            System.err.println("[SkBootstrap] strafe: could not rewrite " + CONTROL_SCHEME + ": " + t);
+        }
+        return defineClass(CONTROL_SCHEME, bytes, 0, bytes.length);
     }
 
     private Class<?> defineSceneConfig() throws ClassNotFoundException {

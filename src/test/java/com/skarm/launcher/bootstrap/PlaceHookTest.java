@@ -1,5 +1,6 @@
 package com.skarm.launcher.bootstrap;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
@@ -25,6 +26,21 @@ public class PlaceHookTest {
         }
     }
 
+    public enum Command { STRAFE, USE }
+
+    public static class Scheme {
+        private final int first;
+
+        public Scheme(int first) {
+            this.first = first;
+        }
+
+        public int[] getMapping(Command command) {
+            if (command == null) return new int[0];
+            return new int[] {first, -1, -1};
+        }
+    }
+
     private static class Loader extends ClassLoader {
         Loader() {
             super(PlaceHookTest.class.getClassLoader());
@@ -35,6 +51,15 @@ public class PlaceHookTest {
             byte[] bytes;
             try (InputStream in = original.getClassLoader().getResourceAsStream(res)) {
                 bytes = PlaceInstrumenter.failConstructors(in.readAllBytes(), original.getClassLoader(), message);
+            }
+            return defineClass(original.getName(), bytes, 0, bytes.length);
+        }
+
+        Class<?> bound(Class<?> original) throws Exception {
+            String res = original.getName().replace('.', '/') + ".class";
+            byte[] bytes;
+            try (InputStream in = original.getClassLoader().getResourceAsStream(res)) {
+                bytes = PlaceInstrumenter.bindStrafe(in.readAllBytes(), original.getClassLoader());
             }
             return defineClass(original.getName(), bytes, 0, bytes.length);
         }
@@ -86,5 +111,17 @@ public class PlaceHookTest {
             java.lang.reflect.InvocationTargetException.class, () -> c.getDeclaredConstructor().newInstance());
         assertEquals(RuntimeException.class, e.getCause().getClass());
         assertEquals("nope", e.getCause().getMessage());
+    }
+
+    @Test
+    public void onlyAnUnboundStrafeGetsAKey() throws Exception {
+        Class<?> c = new Loader().bound(Scheme.class);
+        java.lang.reflect.Method mapping = c.getMethod("getMapping", Command.class);
+        Object unbound = c.getConstructor(int.class).newInstance(-1);
+        Object bound = c.getConstructor(int.class).newInstance(90);
+        assertArrayEquals(new int[] {PlaceHook.STRAFE_KEY, -1, -1}, (int[]) mapping.invoke(unbound, Command.STRAFE));
+        assertArrayEquals(new int[] {-1, -1, -1}, (int[]) mapping.invoke(unbound, Command.USE));
+        assertArrayEquals(new int[] {90, -1, -1}, (int[]) mapping.invoke(bound, Command.STRAFE));
+        assertArrayEquals(new int[0], (int[]) mapping.invoke(unbound, (Object) null));
     }
 }
