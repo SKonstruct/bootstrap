@@ -49,34 +49,12 @@ public final class SkBootstrap {
 
         if (EDITOR_CLASS == null) signInToSteam();
 
-        EnvConfig envc = newEnvConfig(appDir);
-        HeadlessGetdown gd = new HeadlessGetdown(envc);
-
-        try {
-            System.out.println("[SkBootstrap] Getdown.run() spawned");
-            Getdown.run(gd);
-        } catch (Throwable t) {
-            System.err.println("[SkBootstrap] Getdown.run() threw:");
-            t.printStackTrace();
-            fail("The game's updater could not start (" + t.getClass().getSimpleName() + ").");
-            return;
+        HeadlessGetdown gd = runGetdown(appDir);
+        if (gd != null && gd.timedOut()) {
+            System.err.println("[SkBootstrap] getdown timed out, trying once more: " + gd.failure());
+            gd = runGetdown(appDir);
         }
-
-        try {
-            System.out.println("[SkBootstrap] awaiting getdown completion (stall limit "
-                + STALL_MINUTES + " min)…");
-            boolean ok = gd.awaitCompletionUnlessStalled(TimeUnit.MINUTES.toMillis(STALL_MINUTES));
-            if (!ok) {
-                String stuck = stuckAt();
-                System.err.println("[SkBootstrap] getdown stalled" + stuck);
-                gd.releaseLock();
-                fail("The game's updater stopped responding. Check your connection and try again." + stuck);
-                return;
-            }
-        } catch (InterruptedException e) {
-            System.err.println("[SkBootstrap] interrupted waiting for getdown");
-            return;
-        }
+        if (gd == null) return;
 
         if (gd.failure() != null) {
             System.err.println("[SkBootstrap] getdown failed: " + gd.failure());
@@ -93,6 +71,9 @@ public final class SkBootstrap {
             fail("The game's updater finished without starting the game. Share the log if it persists.");
             return;
         }
+
+        // Taken before any game or mod code loads, and never put in the environment or argv (crash reports print it).
+        String[] login = takeWebLogin();
 
         // Platform parent; getdown jars excluded (loaded twice they error out), Android LWJGL jars added
         // (the desktop ones lack the Android natives).
@@ -114,11 +95,10 @@ public final class SkBootstrap {
         }
 
         applyExtraProperties(appDir);
-        // Login via env, never argv (crash reports print it); sent only if the game targets its server,
-        // since a game update can restore the stock config after the launcher edited it.
-        if (EDITOR_CLASS == null) {
-            skArgs = withSavedLogin(skArgs, System.getenv("SK_WEB_USER"), System.getenv("SK_WEB_PASS"),
-                System.getenv("SK_LOGIN_HOST"), configuredHost(skCl));
+        // Sent only if the game targets its server, since a game update can restore the stock config after the launcher
+        // edited it.
+        if (EDITOR_CLASS == null && login != null) {
+            skArgs = withSavedLogin(skArgs, login[0], login[1], System.getenv("SK_LOGIN_HOST"), configuredHost(skCl));
         }
         if (EDITOR_CLASS != null) {
             try {
@@ -153,6 +133,37 @@ public final class SkBootstrap {
         }
     }
 
+    /** Null when it never finished; the failure is already shown. */
+    private static HeadlessGetdown runGetdown(File appDir) {
+        HeadlessGetdown gd = new HeadlessGetdown(newEnvConfig(appDir));
+        try {
+            System.out.println("[SkBootstrap] Getdown.run() spawned");
+            Getdown.run(gd);
+        } catch (Throwable t) {
+            System.err.println("[SkBootstrap] Getdown.run() threw:");
+            t.printStackTrace();
+            fail("The game's updater could not start (" + t.getClass().getSimpleName() + ").");
+            return null;
+        }
+
+        try {
+            System.out.println("[SkBootstrap] awaiting getdown completion (stall limit "
+                + STALL_MINUTES + " min)…");
+            boolean ok = gd.awaitCompletionUnlessStalled(TimeUnit.MINUTES.toMillis(STALL_MINUTES));
+            if (!ok) {
+                String stuck = stuckAt();
+                System.err.println("[SkBootstrap] getdown stalled" + stuck);
+                gd.releaseLock();
+                fail("The game's updater stopped responding. Check your connection and try again." + stuck);
+                return null;
+            }
+        } catch (InterruptedException e) {
+            System.err.println("[SkBootstrap] interrupted waiting for getdown");
+            return null;
+        }
+        return gd;
+    }
+
     /** FlatLaf reads os.name once and on "Mac OS X" starts the Aqua look and feel, which the iOS JRE lacks. */
     private static void readAsLinux(String className, ClassLoader cl) {
         String real = System.getProperty("os.name");
@@ -164,6 +175,19 @@ public final class SkBootstrap {
             System.err.println("[SkBootstrap] " + className + ": " + e);
         } finally {
             System.setProperty("os.name", real);
+        }
+    }
+
+    /** {user, password} from the host, which hands them out once; null if there are none. */
+    private static String[] takeWebLogin() {
+        try {
+            String both = nativeTakeWebLogin();
+            if (both == null) return null;
+            String[] login = both.split("\n", 2);
+            return login.length == 2 ? login : null;
+        } catch (UnsatisfiedLinkError e) {
+            System.err.println("[SkBootstrap] no saved-login bridge in this host");
+            return null;
         }
     }
 
@@ -411,6 +435,8 @@ public final class SkBootstrap {
 
     /** 0 = not in a level, 1 = in a level, -1 = hook not installed (host then always shows combat buttons). */
     static native void nativeCombatState(int state);
+
+    private static native String nativeTakeWebLogin();
 
     /** PlaceHook runs in the game's loader, so it leaves its answer in a system property. */
     private static void startPlaceWatcher() {

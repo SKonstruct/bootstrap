@@ -5,7 +5,7 @@ package org.lwjgl.glfw;
 public final class GLFWNativeCocoa {
     private GLFWNativeCocoa() {}
 
-    public static long glfwGetCocoaMonitor(long monitor) { return 0L; }
+    public static int glfwGetCocoaMonitor(long monitor) { return 0; }
 
     public static long glfwGetCocoaWindow(long window) { return 0L; }
 

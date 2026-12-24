@@ -6,6 +6,7 @@ import com.threerings.getdown.launcher.RotatingBackgrounds;
 
 import java.awt.Container;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -19,6 +20,26 @@ public final class HeadlessGetdown extends Getdown {
 
     public HeadlessGetdown(EnvConfig envc) {
         super(envc);
+    }
+
+    /**
+     * There is no proxy dialog to offer, so never give up here: getdown reads a pruned version's 403 as "proxy needed",
+     * and its 5 s probe fails slow networks that the download's own timeouts would carry.
+     */
+    @Override
+    protected boolean detectProxy() {
+        try {
+            super.detectProxy();
+        } catch (IOException e) {
+            System.err.println("[HeadlessGetdown] proxy probe failed, carrying on: " + e);
+        }
+        return true;
+    }
+
+    /** Getdown ends up here on a 403 and returns to wait for the user; fail instead of stalling. */
+    @Override
+    protected void requestProxyInfo(boolean reinit) {
+        fail("The update server refused the download (HTTP 403 or 407).");
     }
 
     /** System.nanoTime() of the last status or percent. */
@@ -49,6 +70,11 @@ public final class HeadlessGetdown extends Getdown {
 
     /** What getdown's own {@code fail} reported (a failed download, digest or write), readable; null if it did not fail. */
     public String failure() { return failure; }
+
+    /** A slow network ("Read timed out", "Connect timed out"), which a second try often gets past. */
+    public boolean timedOut() {
+        return failure != null && failure.contains("timed out");
+    }
 
     /** Releases gettingdown.lock as the real launch() does (Getdown.java:776); idempotent. Held for the JVM's life, it makes the game's bundled getdown die with MultipleGetdownRunning. */
     public void releaseLock() {

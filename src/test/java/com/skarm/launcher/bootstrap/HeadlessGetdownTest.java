@@ -24,6 +24,15 @@ public class HeadlessGetdownTest {
         org.junit.Assert.assertTrue(hgd.idleMillis() < before);
     }
 
+    @Test
+    public void onlyTimeoutsAreWorthASecondTry() {
+        org.junit.Assert.assertFalse(hgd.timedOut());
+        hgd.fail("m.init_error|~Read timed out|~http://example.com");
+        org.junit.Assert.assertTrue(hgd.timedOut());
+        hgd.fail("m.init_error|~No space left on device|~http://example.com");
+        org.junit.Assert.assertFalse(hgd.timedOut());
+    }
+
     @Before
     public void setUp() throws Exception {
         File tempDir = File.createTempFile("getdown", "dir");

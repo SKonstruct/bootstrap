@@ -607,7 +607,7 @@ public final class GLFW {
     }
     public static void glfwSetJoystickUserPointer(int jid, long pointer) { /* no-op */ }
     public static long glfwGetJoystickUserPointer(int jid) { return 0L; }
-    public static int glfwUpdateGamepadMappings(java.nio.ByteBuffer mapping) { return 0; }
+    public static boolean glfwUpdateGamepadMappings(java.nio.ByteBuffer mapping) { return false; }
     public static int glfwUpdateGamepadMappings(CharSequence mapping) { return 0; }
     public static GLFWJoystickCallback glfwSetJoystickCallback(GLFWJoystickCallbackI cb) { return null; }
 }
