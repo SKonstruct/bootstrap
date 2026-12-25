@@ -1,0 +1,70 @@
+name: CI
+
+# build.gradle.kts only works inside an app's Gradle build, so this compiles and tests with plain javac.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      LWJGL_VERSION: "3.4.3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SKonstruct/frenchpress
+          path: build/frenchpress
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: build/frenchpress/pom.xml
+
+      - name: Build frenchpress
+        run: mvn -B -DskipTests package --file build/frenchpress/pom.xml
+
+      # getdown-pro is the game's own updater and is not on Maven Central; SKapsule keeps a copy.
+      - name: Collect libraries
+        run: |
+          mkdir -p build/lib
+          cp build/frenchpress/target/frenchpress-*.jar build/lib/
+          cd build/lib
+          central=https://repo1.maven.org/maven2
+          for url in \
+            "$central/org/lwjgl/lwjgl/$LWJGL_VERSION/lwjgl-$LWJGL_VERSION.jar" \
+            "$central/org/lwjgl/lwjgl-glfw/$LWJGL_VERSION/lwjgl-glfw-$LWJGL_VERSION.jar" \
+            "$central/junit/junit/4.13.2/junit-4.13.2.jar" \
+            "$central/org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar" \
+            https://raw.githubusercontent.com/SKonstruct/SKapsule/main/launcher/app/src/main/assets/sk/getdown-pro.jar
+          do
+            curl -fsSL --retry 3 -O "$url"
+          done
+
+      - name: Compile
+        run: |
+          javac --release 25 -cp 'build/lib/*' -d build/stubs $(find src/awtStubs -name '*.java')
+          javac --release 25 -cp 'build/lib/*:build/stubs' -d build/main $(find src/main -name '*.java')
+          javac --release 25 -cp 'build/main:build/lib/*' -d build/test $(find src/test -name '*.java')
+
+      - name: Test
+        run: |
+          tests=$(cd src/test/java && find . -name '*Test.java' | sed 's|^\./||; s|\.java$||; s|/|.|g')
+          java -cp 'build/test:build/main:build/lib/*' org.junit.runner.JUnitCore $tests

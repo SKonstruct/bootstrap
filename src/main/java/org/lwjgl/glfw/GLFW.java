@@ -560,22 +560,33 @@ public final class GLFW {
     // One virtual controller on jid 0, backed by native Android input state already in the GLFW standard layout.
     private static final int GP_BUTTONS = 15;
     private static final int GP_AXES = 6;
+    private static final int GP_AXIS_LEFT_TRIGGER = 4;
+    private static final int GP_AXIS_RIGHT_TRIGGER = 5;
     private static final byte[] gpButtons = new byte[GP_BUTTONS];
     private static final float[] gpAxes = new float[GP_AXES];
-    private static native boolean nativeGamepadPresent();
     private static native boolean nativeGetGamepadState(byte[] outButtons, float[] outAxes);
 
+    // Always connected: SK binds its controller commands once, early, and only if a pad is present then, so one that appeared
+    // later (touch controls switched on in Haven, a pad paired mid-game) would have no bindings. With no source it reads as at rest.
     public static boolean glfwJoystickPresent(int jid) {
-        return jid == GLFW_JOYSTICK_1 && nativeGamepadPresent();
+        return jid == GLFW_JOYSTICK_1;
     }
     public static boolean glfwJoystickIsGamepad(int jid) {
-        return jid == GLFW_JOYSTICK_1 && nativeGamepadPresent();
+        return jid == GLFW_JOYSTICK_1;
+    }
+    private static void readGamepad() {
+        if (nativeGetGamepadState(gpButtons, gpAxes)) return;
+        java.util.Arrays.fill(gpButtons, (byte) 0);
+        java.util.Arrays.fill(gpAxes, 0f);
+        gpAxes[GP_AXIS_LEFT_TRIGGER] = -1f;
+        gpAxes[GP_AXIS_RIGHT_TRIGGER] = -1f;
     }
     // SK validates controller bindings (PseudoKeys.isValid) through these raw reads, so back them with the same state.
     private static java.nio.FloatBuffer joyAxesBuf;
     private static java.nio.ByteBuffer  joyButtonsBuf;
     public static java.nio.FloatBuffer glfwGetJoystickAxes(int jid) {
-        if (jid != GLFW_JOYSTICK_1 || !nativeGetGamepadState(gpButtons, gpAxes)) return null;
+        if (jid != GLFW_JOYSTICK_1) return null;
+        readGamepad();
         if (joyAxesBuf == null) {
             joyAxesBuf = java.nio.ByteBuffer.allocateDirect(GP_AXES * 4)
                 .order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
@@ -585,7 +596,8 @@ public final class GLFW {
         return joyAxesBuf;
     }
     public static java.nio.ByteBuffer glfwGetJoystickButtons(int jid) {
-        if (jid != GLFW_JOYSTICK_1 || !nativeGetGamepadState(gpButtons, gpAxes)) return null;
+        if (jid != GLFW_JOYSTICK_1) return null;
+        readGamepad();
         if (joyButtonsBuf == null) {
             joyButtonsBuf = java.nio.ByteBuffer.allocateDirect(GP_BUTTONS)
                 .order(java.nio.ByteOrder.nativeOrder());
@@ -600,7 +612,7 @@ public final class GLFW {
     public static String glfwGetGamepadName(int jid) { return "android-gamepad"; }
     public static boolean glfwGetGamepadState(int jid, GLFWGamepadState state) {
         if (jid != GLFW_JOYSTICK_1 || state == null) return false;
-        if (!nativeGetGamepadState(gpButtons, gpAxes)) return false;
+        readGamepad();
         for (int i = 0; i < GP_BUTTONS; i++) state.buttons(i, gpButtons[i]);
         for (int i = 0; i < GP_AXES; i++) state.axes(i, gpAxes[i]);
         return true;
